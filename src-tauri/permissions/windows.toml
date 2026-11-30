@@ -1,0 +1,76 @@
+# Explicit command lists also enable Tauri application-command ACL enforcement.
+# Keep main-settings in sync with the registered commands in src/lib.rs.
+
+[[permission]]
+identifier = "main-settings"
+description = "Settings window commands"
+commands.allow = [
+  "change_binding",
+  "reset_binding",
+  "change_audio_feedback_setting",
+  "change_autostart_setting",
+  "change_paste_method_setting",
+  "set_rewrite_mode",
+  "change_post_process_base_url_setting",
+  "change_post_process_api_key_setting",
+  "update_rewrite_profile",
+  "fetch_post_process_models",
+  "change_mute_while_recording_setting",
+  "change_append_trailing_space_setting",
+  "change_transcribe_accelerator_setting",
+  "get_available_accelerators",
+  "change_overlay_idle_visible_setting",
+  "change_live_preview_setting",
+  "change_ptt_double_tap_hands_free_setting",
+  "change_allow_external_recording_control_setting",
+  "get_app_settings",
+  "update_custom_vocabulary",
+  "change_vocabulary_strength_setting",
+  "suggest_vocabulary",
+  "get_post_process_key_source",
+  "get_permission_status",
+  "request_microphone_access",
+  "request_accessibility_access",
+  "reveal_app_in_finder",
+  "check_apple_intelligence_available",
+  "initialize_enigo",
+  "initialize_shortcuts",
+  "get_available_microphones",
+  "set_selected_microphone",
+  "get_selected_microphone",
+  "set_microphone_gain",
+  "get_available_models",
+  "download_model",
+  "delete_model",
+  "cancel_download",
+  "set_model_quant",
+  "set_model_unload_timeout",
+  "get_model_load_status",
+  "get_history_entries",
+  "toggle_history_entry_saved",
+  "get_audio_file_path",
+  "delete_history_entry",
+  "retry_history_entry_transcription",
+  "update_history_limit",
+  "update_recording_retention_period",
+  "transcribe_audio_file",
+  "pick_audio_file",
+  "get_overlay_state",
+  "start_handy_keys_recording",
+  "stop_handy_keys_recording",
+]
+
+[[permission]]
+identifier = "recording-controls"
+description = "Recording overlay controls"
+commands.allow = [
+  "get_rewrite_mode",
+  "set_rewrite_mode",
+  "get_overlay_state",
+  "overlay_set_hit_rect",
+  "get_available_microphones",
+  "get_selected_microphone",
+  "set_selected_microphone",
+  "start_hands_free_recording",
+  "show_main_window_command",
+]

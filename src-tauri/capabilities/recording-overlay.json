@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "recording-overlay",
+  "description": "Permissions used by the recording_overlay window",
+  "windows": ["recording_overlay"],
+  "permissions": [
+    "recording-controls",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
+  ]
+}

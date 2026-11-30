@@ -1,0 +1,55 @@
+{
+  "schema": 2,
+  "models": [
+    {
+      "id": "haas-ja-v1.0",
+      "name": "Haas-ja-v1.0",
+      "description": "Japanese speech-to-text.",
+      "repository": "sakasegawa/Haas-ja-v1.0-GGUF",
+      "revision": "6b965d5007ba780585de51549d57a8c1c0d67c7e",
+      "license": "Apache-2.0",
+      "parameters": 616000000,
+      "family": "fastconformer",
+      "languages": [
+        "ja"
+      ],
+      "capabilities": {
+        "streaming": false,
+        "translate": false,
+        "languageDetection": false,
+        "timestamps": false,
+        "longForm": false
+      },
+      "quant": "Q8_0",
+      "role": "asr",
+      "curated": true,
+      "files": {
+        "Q8_0": {
+          "filename": "Haas-616M-ja-v1.0-Q8_0.gguf",
+          "size": 656381472,
+          "sha256": "cd5f60b2f1c411404b83fca4a65e3ce30a26d9e951b6a346529e65f22758afeb"
+        },
+        "F16": {
+          "filename": "Haas-616M-ja-v1.0-F16.gguf",
+          "size": 1233128832,
+          "sha256": "f752e02f68c1dfff795900e40aa82e5302976fb5360080fcbd330d8b3c992cd8"
+        },
+        "Q6_K": {
+          "filename": "Haas-616M-ja-v1.0-Q6_K.gguf",
+          "size": 508898848,
+          "sha256": "19b33195b691abda293648a02702086754e1392728871d0dafcd3d50682f5dc3"
+        },
+        "Q5_K": {
+          "filename": "Haas-616M-ja-v1.0-Q5_K.gguf",
+          "size": 428021280,
+          "sha256": "880ee2d3068b98834d88cff5794442a7f36f1808a6b365a5f6188a060b689658"
+        },
+        "Q4_K": {
+          "filename": "Haas-616M-ja-v1.0-Q4_K.gguf",
+          "size": 351901216,
+          "sha256": "d24d53f29b75214a933ff482b0de1217e0a800f4118cca39ad6cf03609a89d6f"
+        }
+      }
+    }
+  ]
+}

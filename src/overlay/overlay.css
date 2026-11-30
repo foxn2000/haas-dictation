@@ -1,0 +1,320 @@
+:root {
+  font-family: system-ui, "Hiragino Sans", sans-serif;
+  color: white;
+  color-scheme: dark;
+  background: transparent;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+* {
+  box-sizing: border-box;
+  scrollbar-width: none;
+}
+*::-webkit-scrollbar {
+  display: none;
+}
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: transparent;
+}
+body {
+  user-select: none;
+}
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+button:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.8);
+  outline-offset: 2px;
+}
+button:disabled {
+  cursor: default;
+}
+
+.overlay-anchor {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.recording-shape {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(0, 0, 0, 0.78);
+  transform-origin: center bottom;
+}
+.idle-hit-target {
+  position: absolute;
+  inset: -6px;
+  z-index: 2;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  border-radius: 9px;
+}
+.recording-content {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 438px;
+}
+.transcript-viewport {
+  position: absolute;
+  top: 14px;
+  left: 18px;
+  right: 18px;
+  bottom: 63px;
+  overflow: hidden;
+}
+.transcript-viewport[data-overflow="true"] {
+  mask-image: linear-gradient(to bottom, transparent, black 12px);
+}
+.transcript-copy {
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.transcript-committed {
+  color: rgba(255, 255, 255, 0.92);
+}
+.transcript-tentative {
+  color: rgba(255, 255, 255, 0.5);
+}
+.transcript-placeholder {
+  color: rgba(255, 255, 255, 0.35);
+}
+.recording-divider {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 48px;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.1);
+}
+.recording-controls {
+  position: absolute;
+  bottom: 0;
+  width: 100%;
+  height: 48px;
+  display: grid;
+  grid-template-columns: 28px 1fr 28px;
+  align-items: center;
+  padding: 0 18px;
+}
+.overlay-control-button {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  grid-row: 1;
+  color: rgba(255, 255, 255, 0.8);
+  background: transparent;
+}
+.overlay-control-button:hover,
+.overlay-control-button[aria-expanded="true"] {
+  background: rgba(255, 255, 255, 0.1);
+}
+.overlay-control-button:active {
+  transform: scale(0.92);
+}
+.rewrite-button {
+  grid-column: 1;
+}
+.rewrite-button[data-rewrite-enabled="true"] {
+  color: #2fbf9f;
+}
+.microphone-button {
+  grid-column: 3;
+}
+.waveform {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  gap: 3px;
+  align-items: center;
+  justify-self: center;
+  height: 24px;
+}
+.waveform-bar {
+  display: block;
+  width: 3px;
+  height: 24px;
+  border-radius: 1.5px;
+  background: rgba(255, 255, 255, 0.9);
+  transform: scaleY(0.16666667);
+  transform-origin: center;
+  will-change: transform;
+}
+.working-shimmer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.working-shimmer::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.4),
+    transparent
+  );
+  animation: shimmer 1.2s linear infinite;
+  transition: opacity 160ms;
+}
+.working-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(47, 191, 159, 0.55),
+    transparent
+  );
+  animation: shimmer 1.2s linear infinite;
+  opacity: 0;
+  transition: opacity 160ms;
+}
+.working-shimmer[data-processing="true"]::before {
+  opacity: 0;
+}
+.working-shimmer[data-processing="true"]::after {
+  opacity: 1;
+}
+@keyframes shimmer {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+.error-message {
+  position: absolute;
+  inset: 0;
+  display: block;
+  padding: 0 12px;
+  font-size: 12px;
+  line-height: 26px;
+  text-align: center;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+.error-measure {
+  position: absolute;
+  visibility: hidden;
+  white-space: nowrap;
+  font-size: 12px;
+  pointer-events: none;
+}
+.overlay-menu {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: 14px;
+  z-index: 3;
+  min-width: 230px;
+  max-width: 404px;
+  width: max-content;
+  padding: 4px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  background: rgba(10, 10, 11, 0.98);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+}
+.overlay-menu[data-side="left"] {
+  left: 14px;
+  right: auto;
+}
+.overlay-menu button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 30px;
+  border: 0;
+  border-radius: 7px;
+  padding: 5px 8px;
+  background: transparent;
+  text-align: left;
+  font-size: 12px;
+}
+.overlay-menu button:hover,
+.overlay-menu button:focus-visible {
+  background: rgba(255, 255, 255, 0.12);
+  outline: none;
+}
+.overlay-menu button:active {
+  background: rgba(255, 255, 255, 0.2);
+}
+.overlay-menu button:disabled,
+.overlay-menu button[aria-disabled="true"] {
+  opacity: 0.5;
+}
+.overlay-menu-item-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.overlay-menu-item-description {
+  display: block;
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 11px;
+}
+.overlay-menu svg {
+  flex-shrink: 0;
+}
+.overlay-menu-message {
+  margin: 5px 8px;
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 12px;
+}
+.overlay-menu-message[role="alert"] {
+  color: #ff8c85;
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .working-shimmer::before,
+  .working-shimmer::after {
+    animation: none;
+    transform: none;
+  }
+  .working-shimmer::before,
+  .working-shimmer::after {
+    transition-duration: 150ms;
+  }
+}
