@@ -5,6 +5,8 @@
 //! (lengths little-endian, PCM as little-endian f32).
 
 use serde::{Deserialize, Serialize};
+use speech_cpp::TranscriptMode;
+use std::fmt;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
@@ -14,10 +16,34 @@ pub enum Backend {
     Cpu,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "TranscriptMode", rename_all = "lowercase")]
+enum TranscriptModeDef {
+    Verbatim,
+    Intended,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct RunOptions {
+    #[serde(default)]
+    pub streaming: bool,
+    #[serde(with = "TranscriptModeDef")]
+    pub transcript_mode: TranscriptMode,
+    pub voiceprint: Option<String>,
     pub keywords: Option<String>,
     pub keywords_alpha: Option<f32>,
+}
+
+impl fmt::Debug for RunOptions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RunOptions")
+            .field("streaming", &self.streaming)
+            .field("transcript_mode", &self.transcript_mode)
+            .field("has_voiceprint", &self.voiceprint.is_some())
+            .field("has_keywords", &self.keywords.is_some())
+            .field("keywords_alpha", &self.keywords_alpha)
+            .finish()
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -255,19 +281,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn streaming_requires_an_explicit_request() {
+        assert!(!RunOptions::default().streaming);
+        let options: RunOptions =
+            serde_json::from_str(r#"{"transcript_mode":"verbatim"}"#).unwrap();
+        assert!(!options.streaming);
+    }
+
+    #[test]
     fn round_trips_message_with_pcm() {
         let mut buf = Vec::new();
         let pcm = [0.0f32, -1.0, 0.5, f32::MIN_POSITIVE];
-        write_message(
-            &mut buf,
-            &Request::Run {
-                options: RunOptions::default(),
+        let req = Request::Run {
+            options: RunOptions {
+                streaming: true,
+                transcript_mode: TranscriptMode::Intended,
+                voiceprint: Some("synthetic-enrollment".into()),
+                keywords: Some("Anthropic=アンソロピック".into()),
+                keywords_alpha: Some(2.0),
             },
-            Some(&pcm),
-        )
-        .unwrap();
+        };
+        assert!(!format!("{req:?}").contains("synthetic-enrollment"));
+        write_message(&mut buf, &req, Some(&pcm)).unwrap();
         let (req, got): (Request, Vec<f32>) = read_message(&mut buf.as_slice()).unwrap().unwrap();
-        assert!(matches!(req, Request::Run { .. }));
+        let Request::Run { options } = req else {
+            panic!("expected Run")
+        };
+        assert!(options.streaming);
+        assert_eq!(options.transcript_mode, TranscriptMode::Intended);
+        assert_eq!(options.voiceprint.as_deref(), Some("synthetic-enrollment"));
+        assert_eq!(
+            options.keywords.as_deref(),
+            Some("Anthropic=アンソロピック")
+        );
+        assert_eq!(options.keywords_alpha, Some(2.0));
         assert_eq!(got, pcm);
     }
 

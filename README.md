@@ -1,6 +1,6 @@
 # Haas Dictation
 
-Haas Dictation は、macOS 用の日本語音声入力アプリです。公開モデル `Haas-ja-v1.0` を使います。
+Haas Dictation は、`Haas-ja-v1.5` を使う macOS 用の日本語音声入力アプリです。
 
 ## 動作環境
 
@@ -10,8 +10,10 @@ Haas Dictation は、macOS 用の日本語音声入力アプリです。公開�
 
 ## 主な機能
 
-- **端末内での音声認識**: 取得済みの GGUF を使い、オフラインで音声を認識します。Apple M5 Max での実測では、`Haas-ja-v1.0` の Q8_0 で 6.7 秒の音声を約 0.1 秒で認識します。
-- **録音中のライブ表示**: 録音中は macOS 標準の音声認識(`SpeechAnalyzer`、端末内)で途中結果を表示します。確定文は、録音停止後に Haas で全体を認識し直したものです。
+- **端末内での音声認識**　モデルを取得すると、オフラインで音声を認識できます。
+- **フォーカスモード**　あらかじめ登録した人の声を優先して書き起こします。
+- **ネイティブフィラー除去**　Haas が「えー」「あの」などを省き、言い直しも整えます。
+- **録音中のライブ表示**　Haas のストリーミング認識で途中結果を表示します。停止後に音声全体を認識し直して確定します。
 - **貼り付けによる入力**: 確定文をクリップボード経由で前面のアプリに貼り付けます(`Cmd+V` を送信)。貼り付け後に元のクリップボードの内容を戻します。
 - **カスタム語彙**: 「書き方 = 読み」の形式で登録して認識結果に反映します。
 - **LLM による書き換え**: 誤認識だけを直す「部分校正」と、文章全体を整える「再構築」を選べます(既定は「書き換えなし」)。
@@ -30,10 +32,15 @@ Haas Dictation は、macOS 用の日本語音声入力アプリです。公開�
 
 ### ビルド手順
 
-1. サブモジュール(`speech.cpp`)を含めてリポジトリをクローンし、フォルダへ移動します。
+1. [Haas Dictation](https://github.com/foxn2000/haas-dictation) を、認識エンジンの [speech.cpp](https://github.com/foxn2000/speech.cpp) とその依存ライブラリの ggml も含めて取得します。
    ```bash
-   git clone --recursive https://github.com/foxn2000/haas-dictation
+   git clone --recurse-submodules https://github.com/foxn2000/haas-dictation.git
    cd haas-dictation
+   ```
+   すでにクローンしている場合は、ソースを更新したあと、リポジトリのルートで次を実行します。
+   ```bash
+   git submodule sync --recursive
+   git submodule update --init --recursive
    ```
 2. 依存パッケージをインストールします。
    ```bash
@@ -46,29 +53,19 @@ Haas Dictation は、macOS 用の日本語音声入力アプリです。公開�
 
 ビルドが完了すると、`src-tauri/target/release/bundle/macos/Haas Dictation.app` が生成されます。開発用に起動する場合は `bun run tauri dev` を実行します。
 
-### モデルの変換と量子化
-
-開発者向けの `scripts/haas_nemo_to_gguf.py` は、NeMo と CUDA が入っていない環境でも、`.nemo` を CPU 上で F32 GGUF に変換します。スクリプトの依存関係は `uv` が用意します。
-
-```bash
-uv run scripts/haas_nemo_to_gguf.py <in.nemo> <out.gguf>
-```
-
-変換した F32 GGUF は、speech.cpp の `speech quantize` で量子化します。Q8_0 に変換する例です。
-
-```bash
-speech quantize model-f32.gguf model-q8_0.gguf --type q8_0
-```
-
-この手順で v1.0 の公式 Q8_0 GGUF とバイト単位で一致するファイルを再現できることを確認しています。
-
 ## 初回セットアップ
 
 初回セットアップ画面で、次の 3 つを順に準備します。
 
 1. **マイク**: マイクを準備します。
 2. **アクセシビリティ**: ショートカットと貼り付けに必要です。システム設定の「プライバシーとセキュリティ」>「アクセシビリティ」で許可します。一覧にない場合は、Finder からアプリをドラッグして追加します。
-3. **音声モデル**: 取得ボタンを押すと、Hugging Face の公開リポジトリ [sakasegawa/Haas-ja-v1.0-GGUF](https://huggingface.co/sakasegawa/Haas-ja-v1.0-GGUF) から GGUF をダウンロードし、SHA-256 を検証します。
+3. **音声モデル**　選択中のモデルが手元にない場合は、起動時に Hugging Face から自動で取得します。取得に失敗した場合は、接続を確認して「モデルを取得」を押してください。
+
+音声認識には [Holy-fox/haas-ja-v1.5-GGUF](https://huggingface.co/Holy-fox/haas-ja-v1.5-GGUF/tree/e15adeb0457df44b70fa6b0d3dfcd61d1126b516) を使います。既定のモデルは Q8_0（約 658 MB）です。
+
+フォーカスモードを使う場合は、「音声認識」画面で「声紋登録用モデルを取得」を押し、[speaker.onnx](https://huggingface.co/third-intelligence/Haas-ja-v1.5-ONNX/blob/c456bae7792f550169e40c6141ce311f112795c7/Haas-ja-v1.5-int8/speaker.onnx)（約 51 MB）も取得してください。どちらもログインせずにダウンロードできます。
+
+手動で取得する場合は、`~/Library/Application Support/dev.foxn2000.haas-dictation/models/` に配布元のファイル名のまま保存してください。既定のモデルのファイル名は `Haas-616M-ja-v1.5-Q8_0.gguf` です。
 
 ## 使い方
 
@@ -97,15 +94,19 @@ speech quantize model-f32.gguf model-q8_0.gguf --type q8_0
 
 ### 音声認識
 
-音声認識には `Haas-ja-v1.0` の GGUF を使います。
+メイン画面の「音声認識」で設定します。「履歴」の「音声認識の設定」からも開けます。
+
+- **フォーカスモード**（既定でオフ）　「声を登録」を選び、静かな場所で例文を一人で 10 秒ほど読んでください。「録音を終了して登録」を押すか 15 秒経つと、声紋を登録してオンにします。画面を離れると録音を中止します。再登録、オフへの切り替え、声紋の削除も同じ場所でできます。声が重なると、ほかの人の声が入ったり、自分の言葉が抜けたりすることがあります。
+- **ネイティブフィラー除去**（既定でオフ）　オンでは Haas の `intended`、オフでは `verbatim` を使います。言い直しを含めて残したい場合はオフにします。
+- **ライブ表示**（既定でオン）　最大 4.8 秒の区間を順次更新します。途中結果は表示用で、貼り付けには確定文を使います。フォーカスとフィラー除去は途中結果、確定文、ファイル入力に適用します。
 
 「音声認識」ページで、量子化の種類ごとにモデルを取得して切り替えます。切り替えは録音や認識が終わってから行います。
 
 - **F16** 約 1.23 GB
-- **Q8_0** 約 656 MB（既定・推奨）
-- **Q6_K** 約 509 MB
-- **Q5_K** 約 428 MB
-- **Q4_K** 約 352 MB
+- **Q8_0** 約 658 MB（既定・推奨）
+- **Q6_K** 約 510 MB
+- **Q5_K** 約 430 MB
+- **Q4_K** 約 353 MB
 
 ### マイク
 
@@ -169,7 +170,9 @@ speech quantize model-f32.gguf model-q8_0.gguf --type q8_0
 
 ### 音声認識と外部通信
 
-音声認識(`Haas-ja-v1.0` と `SpeechAnalyzer`)は端末内で動作します。モデルの取得時は `huggingface.co` と通信します。
+ライブ表示、確定文の認識、声紋の生成は端末内で行います。声の登録用の録音は履歴に残りません。声紋はこの Mac のキーチェーンに保存し、フォーカスをオフにしても残ります。削除には「声紋を削除」を使います。
+
+フォーカスモードは書き起こす声を選ぶ機能です。通常の録音を履歴に残す設定では、周囲の声も含む元の音声が保存されます。
 
 LLM による書き換えを使うと、文字起こしの本文が選んだプロバイダに送られます。Apple Intelligence と、自分の Mac 上の Ollama / LM Studio は端末内で処理します。
 
@@ -177,7 +180,7 @@ LLM による書き換えを使うと、文字起こしの本文が選んだプ�
 
 ### 音声モデルの検証
 
-既に手元にあるモデルファイルも、起動後の初回読み込み前に、カタログに固定した SHA-256 とサイズで検証します。一致しなければ読み込みません。
+アプリは取得先のリビジョンを固定し、GGUF と `speaker.onnx` のサイズと SHA-256 を検証します。手元にあるファイルも、検証に通ったものだけを読み込みます。
 
 ### API キーと設定ファイルの保護
 
@@ -205,8 +208,8 @@ LLM の返答からは、制御文字、ANSI エスケープ、不可視文字(�
 
 ## ライセンス
 
-このアプリは [Handy](https://github.com/cjpais/Handy) (MIT) をフォークし、認識エンジンを [speech.cpp](https://github.com/nyosegawa/speech.cpp) (MIT) に置き換えて UI を作り直したものです。
+このアプリは [Handy](https://github.com/cjpais/Handy) (MIT) をフォークし、音声認識エンジンと UI を変更したものです。
 
 - **Haas Dictation**: MIT (`LICENSE` に Handy の著作権表記を含みます)
-- **speech.cpp**: MIT ([github.com/nyosegawa/speech.cpp](https://github.com/nyosegawa/speech.cpp))
-- **Haas-ja-v1.0 のモデル重み**: Apache-2.0 (Hugging Face の [sakasegawa/Haas-ja-v1.0-GGUF](https://huggingface.co/sakasegawa/Haas-ja-v1.0-GGUF))
+- **[speech.cpp](https://github.com/foxn2000/speech.cpp)** は MIT ライセンスです。
+- **Haas-ja-v1.5 のモデル重み** は別途取得します。利用条件は各配布元の記載に従ってください。

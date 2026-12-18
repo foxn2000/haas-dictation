@@ -169,6 +169,70 @@ async getAppSettings() : Promise<Result<AppSettings, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+async getFocusStatus() : Promise<Result<FocusStatus, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_focus_status") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async prepareFocusModel() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("prepare_focus_model") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async startFocusRecording(sessionId: number, microphone: string | null) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("start_focus_recording", { sessionId, microphone }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async finishFocusRecording(sessionId: number) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("finish_focus_recording", { sessionId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async cancelFocusRecording(sessionId: number) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("cancel_focus_recording", { sessionId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async deleteVoiceprint() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("delete_voiceprint") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async changeFocusEnabledSetting(enabled: boolean) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("change_focus_enabled_setting", { enabled }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async changeNativeFillerRemovalSetting(enabled: boolean) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("change_native_filler_removal_setting", { enabled }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async updateCustomVocabulary(entries: VocabularyEntry[]) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("update_custom_vocabulary", { entries }) };
@@ -578,13 +642,14 @@ vad_backend?: VadBackend;
  * Legacy preference. Haas always chunks long audio at pauses, independently
  * of `vad_enabled`, which controls silence removal during capture.
  */
-long_form_chunking?: boolean; allow_external_recording_control?: boolean }
+long_form_chunking?: boolean; allow_external_recording_control?: boolean; focus_enabled?: boolean; native_filler_removal_enabled?: boolean }
 export type AudioDevice = { index: string; name: string; is_default: boolean; default_device_name: string | null }
 export type AutoSubmitKey = "enter" | "ctrl_enter" | "cmd_enter"
 export type AvailableAccelerators = { transcribe: string[]; gpu_devices: GpuDeviceOption[] }
 export type BindingResponse = { success: boolean; binding: ShortcutBinding | null; error: string | null }
 export type ClipboardHandling = "dont_modify" | "copy_to_clipboard"
 export type FileTranscription = { transcription_text: string; post_processed_text: string | null; post_process_failed: boolean; duration_seconds: number; history_save_failed: boolean }
+export type FocusStatus = { registered: boolean; model_ready: boolean }
 /**
  * Key event sent to frontend during recording mode
  */
@@ -797,8 +862,9 @@ export type SettingsChanged = { setting: string; value: SettingValue }
 export type ShortcutBinding = { id: string; name: string; description: string; default_binding: string; current_binding: string }
 export type SoundTheme = "marimba" | "pop" | "custom"
 /**
- * Display-only snapshot from Apple Speech, independent of final Haas text.
- * `committed` is the append-only, flicker-free prefix; `tentative` is the
+ * Display-only snapshot from Haas live recognition. The final pass decodes
+ * the recording separately without streaming windows.
+ * `committed` is the recent stable prefix; `tentative` is the
  * volatile suffix the model may still rewrite.
  */
 export type StreamTextEvent = { committed: string; tentative: string }

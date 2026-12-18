@@ -163,7 +163,23 @@ impl std::error::Error for EngineError {}
 
 /// See [`EngineSupervisor::cancel_mark`].
 #[derive(Debug, Clone, Copy)]
-pub struct CancelMark(u64);
+pub struct CancelMark {
+    epoch: u64,
+    preview: Option<(&'static AtomicU64, u64)>,
+}
+
+impl CancelMark {
+    /// Stopping a preview invalidates only requests from that recording.
+    pub(crate) fn for_preview(mut self, generation: &'static AtomicU64, id: u64) -> Self {
+        self.preview = Some((generation, id));
+        self
+    }
+
+    fn preview_stopped(self) -> bool {
+        self.preview
+            .is_some_and(|(generation, id)| generation.load(Ordering::Acquire) != id)
+    }
+}
 
 type Reply<T> = mpsc::Sender<T>;
 
@@ -173,7 +189,7 @@ enum Command {
     Transcribe {
         pcm: Vec<f32>,
         run: RunOptions,
-        epoch: u64,
+        mark: CancelMark,
         reply: Reply<Result<Transcript, EngineError>>,
     },
 }
@@ -380,7 +396,10 @@ impl EngineSupervisor {
     /// [`cancel`](Self::cancel) after it was taken, so the runs that make up
     /// one transcription (its chunks) stop together, even between runs.
     pub fn cancel_mark(&self) -> CancelMark {
-        CancelMark(self.shared.epoch())
+        CancelMark {
+            epoch: self.shared.epoch(),
+            preview: None,
+        }
     }
 
     /// [`transcribe`](Self::transcribe), cancelled by any cancel since `mark`.
@@ -390,11 +409,10 @@ impl EngineSupervisor {
         pcm: Vec<f32>,
         run: RunOptions,
     ) -> Result<Transcript, EngineError> {
-        let epoch = mark.0;
         self.ask(|reply| Command::Transcribe {
             pcm,
             run,
-            epoch,
+            mark,
             reply,
         })
         .unwrap_or_else(|| Err(engine_stopped()))
@@ -532,10 +550,10 @@ impl Owner {
                 Command::Transcribe {
                     pcm,
                     run,
-                    epoch,
+                    mark,
                     reply,
                 } => {
-                    let _ = reply.send(self.transcribe(&pcm, &run, epoch));
+                    let _ = reply.send(self.transcribe(&pcm, &run, mark));
                 }
             }
         }
@@ -692,13 +710,13 @@ impl Owner {
     }
 
     /// A call that [`EngineSupervisor::cancel`] can stop. Returns
-    /// `Cancelled` if a cancel came after `epoch`, whatever the worker said.
+    /// `Cancelled` if a cancel came after `mark`, whatever the worker said.
     fn call_work(
         &mut self,
         request: &Request,
         pcm: Option<&[f32]>,
         deadline: Duration,
-        epoch: u64,
+        mark: CancelMark,
     ) -> Result<Response, Failure> {
         let worker = self.worker.as_mut().expect("caller ensured a worker");
         let frame = encode_request(request, pcm)?;
@@ -707,7 +725,7 @@ impl Owner {
             // bumping the epoch: either this sees the cancel and sends
             // nothing, or the cancel sees the call and kills its worker.
             let mut in_flight = lock(&self.shared.in_flight);
-            if self.shared.cancelled_since(epoch) {
+            if self.shared.cancelled_since(mark.epoch) || mark.preview_stopped() {
                 return Err(Failure::Cancelled);
             }
             let sent = worker.control.send(frame);
@@ -725,7 +743,7 @@ impl Owner {
         // Gone if cancel() took the call, which means it killed the worker
         // (possibly just after it answered).
         let killed = lock(&self.shared.in_flight).take().is_none();
-        if killed || self.shared.cancelled_since(epoch) {
+        if killed || self.shared.cancelled_since(mark.epoch) {
             if killed || result.as_ref().is_err_and(Failure::worker_lost) {
                 // The next use starts a fresh worker.
                 self.worker = None;
@@ -741,21 +759,22 @@ impl Owner {
         &mut self,
         pcm: &[f32],
         run: &RunOptions,
-        epoch: u64,
+        mark: CancelMark,
     ) -> Result<Transcript, EngineError> {
         let request = Request::Run {
             options: run.clone(),
         };
         let mut retried = false;
         loop {
-            if self.shared.cancelled_since(epoch) {
+            // Skip obsolete queued previews before loading or retrying.
+            if self.shared.cancelled_since(mark.epoch) || mark.preview_stopped() {
                 return Err(EngineError::Cancelled);
             }
             // A respawn here runs under the load deadline; the run's own
             // deadline starts only once the model is loaded.
             self.ensure_worker()?;
             let deadline = self.deadlines().run(pcm.len());
-            match self.call_work(&request, Some(pcm), deadline, epoch) {
+            match self.call_work(&request, Some(pcm), deadline, mark) {
                 Ok(Response::Transcript(transcript)) => return Ok(transcript),
                 Ok(other) => return Err(unexpected(&other).into()),
                 Err(failure) if failure.worker_lost() => {
@@ -1206,6 +1225,57 @@ mod tests {
 
     fn test_pcm() -> Vec<f32> {
         crate::audio_toolkit::read_wav_samples(env_path("HANDY_TEST_WAV")).expect("read wav")
+    }
+
+    #[test]
+    fn owner_skips_only_the_stopped_preview_in_its_queue() {
+        static GENERATION: AtomicU64 = AtomicU64::new(1);
+        let owner = Owner {
+            shared: Arc::new(Shared::default()),
+            worker: None,
+            spec: None,
+            unloads_done: 0,
+        };
+        let (commands, queue) = mpsc::channel();
+        let engine = EngineSupervisor {
+            commands,
+            shared: owner.shared.clone(),
+        };
+        let enqueue = |mark: CancelMark| {
+            let (reply, answer) = mpsc::channel();
+            engine
+                .commands
+                .send(Command::Transcribe {
+                    pcm: vec![],
+                    run: RunOptions {
+                        streaming: mark.preview.is_some(),
+                        ..Default::default()
+                    },
+                    mark,
+                    reply,
+                })
+                .unwrap();
+            answer
+        };
+        let mark = engine.cancel_mark();
+        let stopped = enqueue(mark.for_preview(&GENERATION, 1));
+        let final_pass = enqueue(mark);
+        GENERATION.store(2, Ordering::Release);
+        let current = enqueue(mark.for_preview(&GENERATION, 2));
+        drop(engine);
+        owner.run(queue);
+        assert!(matches!(
+            stopped.recv().unwrap(),
+            Err(EngineError::Cancelled)
+        ));
+        // The other requests reach the normal model check. No model is
+        // loaded in this test, so neither request can start a subprocess.
+        for answer in [final_pass, current] {
+            assert!(matches!(
+                answer.recv().unwrap(),
+                Err(EngineError::Failed(_))
+            ));
+        }
     }
 
     #[test]

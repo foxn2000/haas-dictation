@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import {
+  ChevronRight,
   Copy,
   Pause,
   Play,
@@ -44,7 +45,7 @@ const retentionValues: Record<string, string> = {
 };
 
 export function History() {
-  const { settings, change } = useSettings();
+  const { settings, change, setPage } = useSettings();
   const [entries, setEntries] = useState<HistoryEntry[]>([]);
   const [hasMore, setHasMore] = useState(false);
   const [query, setQuery] = useState("");
@@ -144,6 +145,19 @@ export function History() {
   }
   return (
     <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap gap-3 description">
+          <span>フォーカス {settings.focus_enabled ? "オン" : "オフ"}</span>
+          <span>
+            フィラー除去{" "}
+            {settings.native_filler_removal_enabled ? "オン" : "オフ"}
+          </span>
+        </div>
+        <button onClick={() => setPage("recognition")}>
+          音声認識の設定
+          <ChevronRight size={13} />
+        </button>
+      </div>
       <div className="search-field">
         <Search size={16} />
         <input

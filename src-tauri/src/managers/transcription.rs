@@ -19,6 +19,7 @@ pub(crate) use chunked::decode_clip;
 use log::{debug, error, info, warn};
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use speech_cpp::TranscriptMode;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -29,8 +30,10 @@ use tauri_specta::Event;
 
 mod chunked;
 mod job;
+mod preview;
 
 pub use job::ChunkControl;
+pub(crate) use preview::PreviewWorker;
 
 pub(crate) fn panic_payload_message(payload: &(dyn std::any::Any + Send)) -> String {
     if let Some(message) = payload.downcast_ref::<&str>() {
@@ -50,8 +53,9 @@ pub struct ModelStateChanged {
     pub error: Option<String>,
 }
 
-/// Display-only snapshot from Apple Speech, independent of final Haas text.
-/// `committed` is the append-only, flicker-free prefix; `tentative` is the
+/// Display-only snapshot from Haas live recognition. The final pass decodes
+/// the recording separately without streaming windows.
+/// `committed` is the recent stable prefix; `tentative` is the
 /// volatile suffix the model may still rewrite.
 #[derive(Clone, Debug, Serialize, Deserialize, Type, tauri_specta::Event)]
 pub struct StreamTextEvent {
@@ -621,10 +625,8 @@ impl TranscriptionManager {
             });
         }
 
-        let outcome = self.decode_batch(audio)?;
-        let settings = get_settings(&self.app_handle);
+        let final_result = self.decode_batch(audio)?;
         let language = japanese_language();
-        let final_result = post_process_transcription_text(outcome, &settings);
 
         // Real-time factor. Input PCM is 16 kHz mono, so audio length in seconds
         // is samples / 16000. `speedup` is audio_secs / elapsed_secs — e.g. 4.00x
@@ -639,11 +641,6 @@ impl TranscriptionManager {
 
         if final_result.is_empty() {
             info!("Transcription result is empty");
-        } else {
-            info!(
-                "Transcription result: {}",
-                crate::utils::redact_text(&final_result)
-            );
         }
 
         self.maybe_unload_immediately("transcription");
@@ -662,11 +659,18 @@ impl TranscriptionManager {
         let mark = self.engine.cancel_mark();
         self.touch_activity();
         let batch = self.batch_context()?;
-        self.decode_haas(mark, batch, audio)
+        let transcripts = decode_clip(audio, |pcm| {
+            self.run_batch(mark, pcm, &batch.run_options, &batch.active_model)
+        })
+        .map_err(engine_error)?;
+        Ok(post_process_transcription_text(
+            join_chunks(transcripts),
+            &batch.settings,
+        ))
     }
 
     /// Waits out any model load, then reads what a batch transcription of
-    /// a clip runs with: the loaded model and vocabulary settings.
+    /// a clip runs with: the loaded model, settings and optional voiceprint.
     fn batch_context(&self) -> Result<BatchContext> {
         {
             let mut is_loading = self.is_loading.lock().unwrap();
@@ -686,25 +690,12 @@ impl TranscriptionManager {
         let active_model = self
             .get_current_model()
             .unwrap_or_else(|| settings.selected_model.clone());
-        let run_options = run_options(&settings);
+        let run_options = run_options(&settings)?;
         Ok(BatchContext {
             settings,
             active_model,
             run_options,
         })
-    }
-
-    fn decode_haas(
-        &self,
-        mark: CancelMark,
-        batch: BatchContext,
-        audio: Vec<f32>,
-    ) -> Result<String> {
-        let transcripts = decode_clip(audio, |pcm| {
-            self.run_batch(mark, pcm, &batch.run_options, &batch.active_model)
-        })
-        .map_err(engine_error)?;
-        Ok(join_chunks(transcripts))
     }
 
     /// One batch run of a transcription that began at `mark`, so a cancel
@@ -756,7 +747,7 @@ impl Drop for FileInputGuard<'_> {
     }
 }
 
-/// Settings are read once for every chunk of a transcription.
+/// One snapshot shared by all chunks and retries of a transcription.
 struct BatchContext {
     settings: AppSettings,
     active_model: String,
@@ -776,13 +767,34 @@ fn japanese_language() -> LanguageDecision {
     }
 }
 
-pub(crate) fn run_options(settings: &AppSettings) -> RunOptions {
+pub(crate) fn run_options(settings: &AppSettings) -> Result<RunOptions> {
+    run_options_with(settings, crate::focus::load_voiceprint)
+}
+
+fn run_options_with(
+    settings: &AppSettings,
+    load_voiceprint: impl FnOnce() -> Result<String, String>,
+) -> Result<RunOptions> {
+    let voiceprint = if settings.focus_enabled {
+        let value = load_voiceprint().map_err(anyhow::Error::msg)?;
+        anyhow::ensure!(!value.is_empty(), "先に自分の声を登録してください。");
+        Some(value)
+    } else {
+        None
+    };
     let keywords = crate::settings::haas_keywords(&settings.custom_vocabulary);
     let keywords_alpha = keywords.as_ref().map(|_| settings.vocabulary_strength);
-    RunOptions {
+    Ok(RunOptions {
+        streaming: false,
+        transcript_mode: if settings.native_filler_removal_enabled {
+            TranscriptMode::Intended
+        } else {
+            TranscriptMode::Verbatim
+        },
+        voiceprint,
         keywords,
         keywords_alpha,
-    }
+    })
 }
 
 /// A batch run's error: a cancel stays recognisable as one.
@@ -817,7 +829,7 @@ pub(crate) fn post_process_transcription_text(raw: String, settings: &AppSetting
             &raw,
             &OutputLanguageEvidence::ModelConstrained("ja".into()),
             &settings.custom_filler_words,
-            settings.filler_word_removal_enabled,
+            settings.filler_word_removal_enabled && !settings.native_filler_removal_enabled,
         );
         normalize_transcription_output(&without_fillers)
     })
@@ -1073,15 +1085,57 @@ mod tests {
             vocabulary_strength: 2.5,
             ..Default::default()
         };
-        let options = run_options(&settings);
+        let options = run_options(&settings).unwrap();
         assert_eq!(
             options.keywords.as_deref(),
             Some("Anthropic=アンソロピック")
         );
         assert_eq!(options.keywords_alpha, Some(2.5));
-        let empty = run_options(&AppSettings::default());
+        let empty = run_options_with(&AppSettings::default(), || {
+            panic!("unexpected keychain read")
+        })
+        .unwrap();
+        assert_eq!(empty.transcript_mode, TranscriptMode::Verbatim);
+        assert!(!empty.streaming);
+        assert!(empty.voiceprint.is_none());
         assert!(empty.keywords.is_none());
         assert!(empty.keywords_alpha.is_none());
+    }
+
+    #[test]
+    fn focus_requires_an_enrollment_and_never_falls_back_to_all_speakers() {
+        let settings = AppSettings {
+            focus_enabled: true,
+            ..Default::default()
+        };
+        assert!(run_options_with(&settings, || Err("unavailable".into())).is_err());
+        assert!(run_options_with(&settings, || Ok(String::new())).is_err());
+        let opts = run_options_with(&settings, || Ok("synthetic-enrollment".into())).unwrap();
+        assert_eq!(opts.voiceprint.as_deref(), Some("synthetic-enrollment"));
+        assert_eq!(opts.transcript_mode, TranscriptMode::Verbatim);
+    }
+
+    #[test]
+    fn native_filler_removal_skips_the_text_filter_but_keeps_normalization() {
+        let mut settings = AppSettings {
+            native_filler_removal_enabled: true,
+            filler_word_removal_enabled: true,
+            custom_filler_words: Some(vec!["テスト".into()]),
+            ..Default::default()
+        };
+        let opts = run_options(&settings).unwrap();
+        assert_eq!(opts.transcript_mode, TranscriptMode::Intended);
+        assert!(opts.voiceprint.is_none());
+        let text = "テスト  音声";
+        assert_eq!(
+            post_process_transcription_text(text.into(), &settings),
+            "テスト 音声"
+        );
+        settings.native_filler_removal_enabled = false;
+        assert_eq!(
+            post_process_transcription_text(text.into(), &settings),
+            "音声"
+        );
     }
 
     #[test]

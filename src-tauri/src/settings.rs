@@ -1,4 +1,4 @@
-use log::{debug, warn};
+use log::warn;
 use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use specta::Type;
@@ -630,6 +630,10 @@ pub struct AppSettings {
     pub long_form_chunking: bool,
     #[serde(default)]
     pub allow_external_recording_control: bool,
+    #[serde(default)]
+    pub focus_enabled: bool,
+    #[serde(default)]
+    pub native_filler_removal_enabled: bool,
 }
 
 fn default_enabled() -> bool {
@@ -987,6 +991,8 @@ pub fn get_default_settings() -> AppSettings {
         vad_backend: VadBackend::default(),
         long_form_chunking: default_long_form_chunking(),
         allow_external_recording_control: false,
+        focus_enabled: false,
+        native_filler_removal_enabled: false,
     }
 }
 
@@ -1013,13 +1019,9 @@ impl AppSettings {
     }
 }
 
-/// Startup entry point. Same load-or-create/salvage/migrate behavior as
-/// `get_settings`; kept as a named alias for call-site clarity, plus a
-/// one-time debug dump of the loaded settings.
+/// Startup alias for `get_settings`. Settings may include private vocabulary.
 pub fn load_or_create_app_settings(app: &AppHandle) -> AppSettings {
-    let settings = get_settings(app);
-    debug!("Loaded settings: {:?}", settings);
-    settings
+    get_settings(app)
 }
 
 /// Read the same store used by the desktop app without starting Tauri.
@@ -1439,7 +1441,7 @@ pub fn get_recording_retention_period(app: &AppHandle) -> RecordingRetentionPeri
 #[cfg(test)]
 mod tests {
     #[test]
-    fn saved_legacy_model_id_uses_the_current_catalog_model() {
+    fn unknown_model_id_keeps_the_selected_quantization() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join(super::SETTINGS_STORE_PATH);
         std::fs::write(
@@ -1449,8 +1451,10 @@ mod tests {
         .unwrap();
 
         let settings = super::read_headless_settings(&path).unwrap();
-        assert_eq!(settings.selected_model, "haas-ja-v1.0");
+        assert_eq!(settings.selected_model, "haas-ja-v1.5");
         assert_eq!(settings.selected_model_quant.as_deref(), Some("Q5_K"));
+        assert!(!settings.focus_enabled);
+        assert!(!settings.native_filler_removal_enabled);
     }
 
     #[cfg(target_os = "macos")]

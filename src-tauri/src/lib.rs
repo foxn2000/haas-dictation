@@ -1,7 +1,6 @@
 mod actions;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod apple_intelligence;
-mod apple_speech;
 mod audio_feedback;
 pub mod audio_toolkit;
 mod autostart;
@@ -10,6 +9,7 @@ pub mod cli;
 mod clipboard;
 mod commands;
 pub mod engine_supervisor;
+mod focus;
 mod helpers;
 mod input;
 mod llm_client;
@@ -393,6 +393,14 @@ fn specta_builder() -> Builder<tauri::Wry> {
             shortcut::change_allow_external_recording_control_setting,
             commands::cancel_operation,
             commands::get_app_settings,
+            commands::focus::get_focus_status,
+            commands::focus::prepare_focus_model,
+            commands::focus::start_focus_recording,
+            commands::focus::finish_focus_recording,
+            commands::focus::cancel_focus_recording,
+            commands::focus::delete_voiceprint,
+            commands::focus::change_focus_enabled_setting,
+            commands::focus::change_native_filler_removal_setting,
             commands::update_custom_vocabulary,
             commands::change_vocabulary_strength_setting,
             commands::vocabulary_suggestions::suggest_vocabulary,
@@ -713,6 +721,7 @@ pub fn run(cli_args: CliArgs) {
             tauri::WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
                 if window.label() == "main" {
+                    commands::focus::cancel_on_leave(window.app_handle());
                     if let Err(error) =
                         shortcut::handy_keys::stop_handy_keys_recording(window.app_handle().clone())
                     {
@@ -720,6 +729,9 @@ pub fn run(cli_args: CliArgs) {
                     }
                 }
                 let _res = window.hide();
+            }
+            tauri::WindowEvent::Focused(false) if window.label() == "main" => {
+                commands::focus::cancel_on_leave(window.app_handle());
             }
             tauri::WindowEvent::ThemeChanged(theme) => {
                 log::info!("Theme changed to: {:?}", theme);

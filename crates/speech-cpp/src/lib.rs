@@ -164,6 +164,23 @@ fn c_string(value: &str, option: &str) -> Result<CString, Error> {
     CString::new(value).map_err(|_| invalid("value contains a NUL byte", option))
 }
 
+fn voiceprint_string(value: Option<&str>) -> Result<CString, Error> {
+    // Only None may disable conditioning. Reject malformed base64 here because
+    // the native decoder includes the offending character in its diagnostics.
+    let Some(value) = value else {
+        return Ok(CString::default());
+    };
+    const ENCODED_LEN: usize = 192 * size_of::<f32>() / 3 * 4;
+    if value.len() != ENCODED_LEN
+        || !value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/'))
+    {
+        return Err(invalid("invalid Haas voiceprint", "voiceprint"));
+    }
+    c_string(value, "voiceprint")
+}
+
 struct LoadParams(*mut ffi::LoadParams);
 impl Drop for LoadParams {
     fn drop(&mut self) {
@@ -205,15 +222,40 @@ impl Drop for Model {
     }
 }
 
-#[derive(Debug, Clone, Default)]
-/// Optional Haas vocabulary settings; unset fields use the model's defaults.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TranscriptMode {
+    #[default]
+    Verbatim,
+    Intended,
+}
+
+#[derive(Clone, Default)]
+/// Per-request Haas v1.5 recognition settings.
 pub struct TranscribeOptions {
+    /// Use Haas streaming windows within this request. Each request starts fresh.
+    pub streaming: bool,
+    pub transcript_mode: TranscriptMode,
+    /// Standard base64 of 192 little-endian unit-vector float32s. None follows all speakers.
+    pub voiceprint: Option<String>,
     /// Newline-separated entries such as `Anthropic=アンソロピック`.
     pub keywords: Option<String>,
     /// Positive boost strength; requires keywords.
     pub keywords_alpha: Option<f32>,
     /// Keeps only boosted edits containing a whole keyword; requires keywords.
     pub keywords_guard: Option<bool>,
+}
+
+impl fmt::Debug for TranscribeOptions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TranscribeOptions")
+            .field("streaming", &self.streaming)
+            .field("transcript_mode", &self.transcript_mode)
+            .field("has_voiceprint", &self.voiceprint.is_some())
+            .field("has_keywords", &self.keywords.is_some())
+            .field("keywords_alpha", &self.keywords_alpha)
+            .field("keywords_guard", &self.keywords_guard)
+            .finish()
+    }
 }
 
 impl Model {
@@ -280,6 +322,31 @@ impl Model {
                 samples.as_ptr(),
                 samples.len(),
                 sample_rate,
+            ))?;
+            check(ffi::speech_request_set_bool(
+                request.raw,
+                ffi::STREAMING,
+                i32::from(opts.streaming),
+            ))?;
+            if opts.streaming {
+                // Six 80 ms encoder frames per preview update. Keep Haas's
+                // default eight-frame lookahead for the overlapping windows.
+                check(ffi::speech_request_set_int(request.raw, ffi::CHUNK_LEN, 6))?;
+            }
+            let mode = match opts.transcript_mode {
+                TranscriptMode::Verbatim => c"verbatim",
+                TranscriptMode::Intended => c"intended",
+            };
+            check(ffi::speech_request_set_string(
+                request.raw,
+                ffi::TRANSCRIPT_MODE,
+                mode.as_ptr(),
+            ))?;
+            let voiceprint = voiceprint_string(opts.voiceprint.as_deref())?;
+            check(ffi::speech_request_set_string(
+                request.raw,
+                ffi::VOICEPRINT,
+                voiceprint.as_ptr(),
             ))?;
             if let Some(keywords) = &opts.keywords {
                 let keywords = c_string(keywords, "keywords")?;

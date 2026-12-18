@@ -16,6 +16,7 @@ use tauri_specta::Event;
 use tokio_util::sync::CancellationToken;
 
 mod download;
+mod speaker;
 
 use download::{HttpDownloadOutcome, PartialPath};
 
@@ -847,13 +848,13 @@ mod tests {
             .collect();
         assert_eq!(models.len(), 1);
         let model = &models[0];
-        assert_eq!(model.id, "haas-ja-v1.0");
-        assert_eq!(model.name, "Haas-ja-v1.0");
-        assert_eq!(model.filename, "Haas-616M-ja-v1.0-Q8_0.gguf");
+        assert_eq!(model.id, "haas-ja-v1.5");
+        assert_eq!(model.name, "Haas-ja-v1.5");
+        assert_eq!(model.filename, "Haas-616M-ja-v1.5-Q8_0.gguf");
         assert_eq!(model.supported_languages, vec!["ja"]);
         assert!(!model.supports_language_selection);
         assert!(!model.supports_translation);
-        assert!(!model.supports_streaming);
+        assert!(model.supports_streaming);
         assert!(!model.supports_language_detection);
         assert!(!model.is_custom);
         assert!(!model.is_downloaded);
@@ -913,7 +914,7 @@ mod tests {
         let cache = dir.path().to_path_buf();
         let snapshots = dir
             .path()
-            .join("models--sakasegawa--Haas-ja-v1.0-GGUF/snapshots");
+            .join("models--Holy-fox--haas-ja-v1.5-GGUF/snapshots");
         let model = &crate::catalog::CATALOG[0];
         let filename = &model.default_file().unwrap().filename;
         let ModelSource::HuggingFace { repo_id, revision } = &model.source else {

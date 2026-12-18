@@ -1,5 +1,5 @@
 //! GGUF capability probing for the bundled recognition model.
-//! Haas exports a fastconformer header; its Japanese-only, batch ASR
+//! Haas exports a fastconformer header; its Japanese-only ASR
 //! capabilities are fixed even when optional STT metadata keys are absent.
 
 use serde::{Deserialize, Serialize};
@@ -77,7 +77,7 @@ impl CapabilityProbe {
             architecture,
             variant: None,
             languages: haas.then(|| vec!["ja".to_string()]),
-            supports_streaming: haas.then_some(false),
+            supports_streaming: haas.then(|| meta.get_str(KEY_NAME) == Some("Haas-ja-v1.5")),
             supports_translation: haas.then_some(false),
             supports_language_detect: haas.then_some(false),
             supports_timestamps: haas.then_some(false),
@@ -184,14 +184,14 @@ mod tests {
     fn model_probe_reads_haas_header_without_optional_stt_keys() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("haas.gguf");
-        std::fs::write(&path, gguf_header("fastconformer", "Haas-ja-v1.0")).unwrap();
+        std::fs::write(&path, gguf_header("fastconformer", "Haas-ja-v1.5")).unwrap();
         let probe = GgufHeaderProber.probe_file(&path);
         assert_eq!(KNOWN_ARCHES, &["fastconformer"]);
         assert_eq!(probe.verdict, Compatibility::Compatible);
-        assert_eq!(probe.display_name.as_deref(), Some("Haas-ja-v1.0"));
+        assert_eq!(probe.display_name.as_deref(), Some("Haas-ja-v1.5"));
         assert_eq!(probe.architecture.as_deref(), Some("fastconformer"));
         assert_eq!(probe.languages, Some(vec!["ja".into()]));
-        assert_eq!(probe.supports_streaming, Some(false));
+        assert_eq!(probe.supports_streaming, Some(true));
         assert_eq!(probe.supports_translation, Some(false));
         assert_eq!(probe.supports_language_detect, Some(false));
         assert_eq!(probe.supports_timestamps, Some(false));
@@ -215,7 +215,7 @@ mod tests {
     fn model_probe_does_not_claim_other_architectures() {
         for arch in ["whisper", "parakeet", "llama"] {
             let meta =
-                gguf_meta::parse_header(&gguf_header(arch, "Haas-ja-v1.0"), PROBE_KEYS).unwrap();
+                gguf_meta::parse_header(&gguf_header(arch, "Haas-ja-v1.5"), PROBE_KEYS).unwrap();
             let probe = CapabilityProbe::from_metadata(&meta);
             assert_ne!(probe.verdict, Compatibility::Compatible);
             assert_eq!(probe.languages, None);

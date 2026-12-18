@@ -24,11 +24,17 @@ pub struct Result {
 pub const OK: c_int = 0;
 pub const INVALID_ARGUMENT: c_int = -1;
 pub const INTERNAL: c_int = -8;
+pub const CHUNK_LEN: c_uint = 50;
 pub const KEYWORDS: c_uint = 60;
 pub const KEYWORDS_ALPHA: c_uint = 61;
 pub const KEYWORDS_GUARD: c_uint = 62;
+pub const TRANSCRIPT_MODE: c_uint = 77;
+pub const VOICEPRINT: c_uint = 86;
+pub const STREAMING: c_uint = 87;
 
 extern "C" {
+    #[cfg(test)]
+    fn speech_option_name(option: c_uint) -> *const c_char;
     pub fn speech_version() -> *const c_char;
     pub fn speech_log_set(
         callback: Option<unsafe extern "C" fn(c_uint, *const c_char, *mut c_void)>,
@@ -71,6 +77,7 @@ extern "C" {
         value: c_double,
     ) -> c_int;
     pub fn speech_request_set_bool(request: *mut Request, option: c_uint, value: c_int) -> c_int;
+    pub fn speech_request_set_int(request: *mut Request, option: c_uint, value: i64) -> c_int;
     pub fn speech_transcribe(request: *mut Request) -> c_int;
     pub fn speech_request_result(request: *const Request) -> *const Result;
     pub fn speech_result_text(result: *const Result) -> *const c_char;
@@ -78,4 +85,19 @@ extern "C" {
     pub fn speech_last_error_option() -> *const c_char;
     #[allow(dead_code)] // Declared for future cancellation; no request handle escapes the safe API.
     pub fn speech_request_cancel(request: *mut Request);
+}
+
+#[test]
+fn option_ids_match_linked_library() {
+    for (id, name) in [
+        (CHUNK_LEN, "chunk_len"),
+        (KEYWORDS, "keywords"),
+        (KEYWORDS_ALPHA, "keywords_alpha"),
+        (KEYWORDS_GUARD, "keywords_guard"),
+        (TRANSCRIPT_MODE, "transcript_mode"),
+        (VOICEPRINT, "voiceprint"),
+        (STREAMING, "streaming"),
+    ] {
+        assert_eq!(unsafe { super::copy_string(speech_option_name(id)) }, name);
+    }
 }

@@ -198,8 +198,15 @@ impl TranscriptionCoordinator {
                 };
                 match effect {
                     Some(Effect::Start(binding)) => {
+                        let audio = app.state::<Arc<AudioRecordingManager>>();
+                        if audio.is_recording() {
+                            // A voice enrollment owns the microphone independently
+                            // of the dictation hotkeys.
+                            stage = Stage::Idle;
+                            continue;
+                        }
                         ACTION_MAP[&binding].start(&app, &binding, "");
-                        if !app.state::<Arc<AudioRecordingManager>>().is_recording() {
+                        if !audio.is_recording_for(&binding) {
                             stage = Stage::Idle;
                         }
                     }

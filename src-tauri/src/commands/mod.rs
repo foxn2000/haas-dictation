@@ -1,5 +1,6 @@
 pub mod audio;
 pub mod file_input;
+pub mod focus;
 pub mod history;
 pub mod models;
 pub mod transcription;

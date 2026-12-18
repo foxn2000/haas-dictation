@@ -1,6 +1,6 @@
 fn main() {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    build_apple_speech_bridge();
+    build_apple_intelligence_bridge();
 
     // Linux ships transcribe-cpp as a shared libtranscribe + loadable ggml
     // backend modules (the `dynamic-backends` posture in Cargo.toml). Bake an
@@ -262,28 +262,26 @@ fn split_versioned_so(name: &str) -> Option<(&str, usize)> {
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-fn build_apple_speech_bridge() {
+fn build_apple_intelligence_bridge() {
     use std::env;
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
-    const SOURCE: &str = "swift/live_transcriber.swift";
-    const INTELLIGENCE_SOURCE: &str = "swift/apple_intelligence.swift";
-    const INTELLIGENCE_HEADER: &str = "swift/apple_intelligence_bridge.h";
+    const SOURCE: &str = "swift/apple_intelligence.swift";
+    const HEADER: &str = "swift/apple_intelligence_bridge.h";
     println!("cargo:rerun-if-changed={SOURCE}");
-    println!("cargo:rerun-if-changed={INTELLIGENCE_SOURCE}");
-    println!("cargo:rerun-if-changed={INTELLIGENCE_HEADER}");
+    println!("cargo:rerun-if-changed={HEADER}");
     println!("cargo:rerun-if-env-changed=SDKROOT");
     println!("cargo:rerun-if-env-changed=SWIFTC");
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR not set"));
-    let object_path = out_dir.join("apple_speech.o");
-    let static_lib_path = out_dir.join("libapple_speech.a");
+    let object_path = out_dir.join("apple_intelligence.o");
+    let static_lib_path = out_dir.join("libapple_intelligence.a");
     let xcrun = |args: &[&str]| {
         let output = Command::new("xcrun")
             .args(args)
             .output()
-            .expect("run xcrun for Apple Speech bridge");
+            .expect("run xcrun for Apple Intelligence bridge");
         assert!(output.status.success(), "xcrun failed: {args:?}");
         String::from_utf8(output.stdout)
             .expect("xcrun output is UTF-8")
@@ -313,17 +311,16 @@ fn build_apple_speech_bridge() {
         .arg(out_dir.join("swift-module-cache"))
         .args([
             "-import-objc-header",
-            INTELLIGENCE_HEADER,
+            HEADER,
             "-whole-module-optimization",
             "-O",
             "-c",
             SOURCE,
-            INTELLIGENCE_SOURCE,
             "-o",
         ])
         .arg(&object_path)
         .status()
-        .expect("run swiftc for Apple Speech bridge");
+        .expect("run swiftc for Apple Intelligence bridge");
     assert!(status.success(), "swiftc failed to compile {SOURCE}");
 
     let status = Command::new("libtool")
@@ -331,17 +328,20 @@ fn build_apple_speech_bridge() {
         .arg(&static_lib_path)
         .arg(&object_path)
         .status()
-        .expect("archive Apple Speech bridge");
-    assert!(status.success(), "libtool failed for Apple Speech bridge");
+        .expect("archive Apple Intelligence bridge");
+    assert!(
+        status.success(),
+        "libtool failed for Apple Intelligence bridge"
+    );
 
     println!("cargo:rustc-link-search=native={}", out_dir.display());
-    println!("cargo:rustc-link-lib=static=apple_speech");
+    println!("cargo:rustc-link-lib=static=apple_intelligence");
     println!(
         "cargo:rustc-link-search=native={}",
         toolchain_swift_lib.display()
     );
     println!("cargo:rustc-link-search=native={sdk_path}/usr/lib/swift");
-    for framework in ["Foundation", "Speech", "AVFoundation", "FoundationModels"] {
+    for framework in ["Foundation", "FoundationModels"] {
         println!("cargo:rustc-link-lib=framework={framework}");
     }
     println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");

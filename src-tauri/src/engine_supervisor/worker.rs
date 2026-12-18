@@ -110,6 +110,9 @@ pub fn run() -> i32 {
                         &pcm,
                         16_000,
                         &TranscribeOptions {
+                            streaming: options.streaming,
+                            transcript_mode: options.transcript_mode,
+                            voiceprint: options.voiceprint,
                             keywords: options.keywords,
                             keywords_alpha: options.keywords_alpha,
                             keywords_guard: None,
@@ -207,7 +210,7 @@ fn load(
         device: bound,
         on_gpu,
         capabilities: Capabilities {
-            supports_streaming: false,
+            supports_streaming: true,
             supports_translate: false,
             supports_language_detect: false,
             languages: vec!["ja".into()],

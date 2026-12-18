@@ -221,6 +221,7 @@ fn headless(args: &CliArgs) -> anyhow::Result<i32> {
         .device_index
         .map(|idx| format!("index {idx}"))
         .unwrap_or_else(|| "settings".into());
+    let options = run_options(&settings)?;
     let load_start = Instant::now();
     engine.load_verified(
         LoadSpec {
@@ -238,7 +239,6 @@ fn headless(args: &CliArgs) -> anyhow::Result<i32> {
         for _ in 0..args.repeat.unwrap_or(1).max(1) {
             let started = Instant::now();
             let mark = engine.cancel_mark();
-            let options = run_options(&settings);
             let transcripts = decode_clip(samples.clone(), |pcm| {
                 engine.transcribe_since(mark, pcm, options.clone())
             })?;

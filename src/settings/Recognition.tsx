@@ -7,6 +7,7 @@ import {
   type ModelUnloadTimeout,
 } from "../bindings";
 import { Group, Row, size, Switch, useSubscription } from "./shared";
+import { FocusMode } from "./FocusMode";
 import {
   modelDownloadFailure,
   native,
@@ -74,6 +75,35 @@ export function Recognition() {
     : null;
   return (
     <div className="space-y-6">
+      <Group label="Haas v1.5">
+        <FocusMode />
+        <Row
+          title="ネイティブフィラー除去"
+          description="Haas が「えー」「あの」などを省き、言い直しも整えます。LLM は使いません。オフでは話したとおりに書き起こします。"
+        >
+          <Switch
+            label="ネイティブフィラー除去"
+            checked={settings.native_filler_removal_enabled ?? false}
+            onChange={(value) =>
+              void change(() =>
+                commands.changeNativeFillerRemovalSetting(value),
+              )
+            }
+          />
+        </Row>
+        <Row
+          title="ライブ表示"
+          description="録音中に Haas の書き起こしを表示します。フォーカスとフィラー除去の設定も反映します。録音後に音声全体を認識し直して確定します。"
+        >
+          <Switch
+            label="ライブ表示"
+            checked={settings.live_preview_enabled ?? true}
+            onChange={(value) =>
+              void change(() => commands.changeLivePreviewSetting(value))
+            }
+          />
+        </Row>
+      </Group>
       <Group label="認識モデル">
         <div className="p-5 space-y-4">
           <div className="flex items-start justify-between gap-3">
@@ -320,20 +350,6 @@ export function Recognition() {
               </option>
             ))}
           </select>
-        </Row>
-      </Group>
-      <Group>
-        <Row
-          title="ライブ表示"
-          description="録音中はApple音声認識の参考テキストを表示します。確定テキストにはHaasを使います。"
-        >
-          <Switch
-            label="ライブ表示"
-            checked={settings.live_preview_enabled ?? true}
-            onChange={(value) =>
-              void change(() => commands.changeLivePreviewSetting(value))
-            }
-          />
         </Row>
       </Group>
       <p className="description flex items-center gap-2">

@@ -159,11 +159,11 @@ mod tests {
     fn catalog_offers_only_haas() {
         assert_eq!(CATALOG.len(), 1);
         let model = &CATALOG[0];
-        assert_eq!(model.id, "haas-ja-v1.0");
-        assert_eq!(model.name, "Haas-ja-v1.0");
+        assert_eq!(model.id, "haas-ja-v1.5");
+        assert_eq!(model.name, "Haas-ja-v1.5");
         assert_eq!(model.caps.architecture.as_deref(), Some("fastconformer"));
         assert_eq!(model.caps.languages, Some(vec!["ja".into()]));
-        assert_eq!(model.caps.supports_streaming, Some(false));
+        assert_eq!(model.caps.supports_streaming, Some(true));
         assert_eq!(model.caps.supports_translation, Some(false));
         assert_eq!(model.caps.supports_language_detect, Some(false));
         assert_eq!(model.caps.supports_timestamps, Some(false));
@@ -172,8 +172,8 @@ mod tests {
         let ModelSource::HuggingFace { repo_id, revision } = &model.source else {
             panic!("Haas must be pinned to HF");
         };
-        assert_eq!(repo_id, "sakasegawa/Haas-ja-v1.0-GGUF");
-        assert_eq!(revision, "6b965d5007ba780585de51549d57a8c1c0d67c7e");
+        assert_eq!(repo_id, "Holy-fox/haas-ja-v1.5-GGUF");
+        assert_eq!(revision, "e15adeb0457df44b70fa6b0d3dfcd61d1126b516");
     }
 
     #[test]
@@ -183,34 +183,34 @@ mod tests {
         let expected = [
             (
                 "Q8_0",
-                656381472,
-                "cd5f60b2f1c411404b83fca4a65e3ce30a26d9e951b6a346529e65f22758afeb",
+                657966144,
+                "c57c9308c93782a06dafca57431ca265fe67f7f5c912935d37126f5c89af6518",
             ),
             (
                 "F16",
-                1233128832,
-                "f752e02f68c1dfff795900e40aa82e5302976fb5360080fcbd330d8b3c992cd8",
+                1234713504,
+                "40f85581382c2500170a2de04484affc27b2b8642e2c5b5c7540e54c650bfbaa",
             ),
             (
                 "Q6_K",
-                508898848,
-                "19b33195b691abda293648a02702086754e1392728871d0dafcd3d50682f5dc3",
+                510483520,
+                "c3eaa81a1e7c502ae3a8345cee40d3ea79670332d20b0ee306e1e8bd8553dbe6",
             ),
             (
                 "Q5_K",
-                428021280,
-                "880ee2d3068b98834d88cff5794442a7f36f1808a6b365a5f6188a060b689658",
+                429605952,
+                "7ba3459a5070b4c22ce759509fff821b03d474a45eaa7499ae8bb672e56e4822",
             ),
             (
                 "Q4_K",
-                351901216,
-                "d24d53f29b75214a933ff482b0de1217e0a800f4118cca39ad6cf03609a89d6f",
+                353485888,
+                "7aa29c4727349bde79ffc8dfe4520d5dcfbab12d54c6c304e117b15edb15a50c",
             ),
         ];
         assert_eq!(model.files.len(), expected.len());
         for (quant, size, hash) in expected {
             let file = &model.files[quant];
-            assert_eq!(file.filename, format!("Haas-616M-ja-v1.0-{quant}.gguf"));
+            assert_eq!(file.filename, format!("Haas-616M-ja-v1.5-{quant}.gguf"));
             assert_eq!(file.size, size);
             assert_eq!(file.sha256, hash);
         }

@@ -7,6 +7,7 @@ use crate::audio_toolkit::{
     CaptureSink, CaptureVad, SpeechScorer, VadPolicy, VoiceActivityDetector,
 };
 use crate::helpers::clamshell;
+use crate::managers::transcription::PreviewWorker;
 use crate::notices::NoticeCode;
 use crate::settings::{
     clamp_microphone_gain_db, get_settings, try_write_settings, write_settings, AppSettings,
@@ -238,10 +239,16 @@ const WHISPER_SAMPLE_RATE: usize = 16000;
 
 /* ──────────────────────────────────────────────────────────────── */
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RecordingSource {
+    Dictation(String),
+    Enrollment,
+}
+
 #[derive(Clone, Debug)]
-pub enum RecordingState {
+enum RecordingState {
     Idle,
-    Recording { binding_id: String },
+    Recording(RecordingSource),
     Stopping,
 }
 
@@ -281,6 +288,18 @@ struct MicrophoneResolution {
     unavailable_selected_microphone: Option<String>,
 }
 
+// Enrollment must use the input shown on screen. Never guess between two
+// inputs with the same name or fall back to a different device.
+fn enrollment_device<'a>(
+    selected: Option<&str>,
+    devices: impl Iterator<Item = (&'a str, &'a str, bool)>,
+) -> Option<&'a str> {
+    let mut matches = devices
+        .filter(|(_, name, default)| selected.map_or(*default, |expected| expected == *name));
+    let (id, _, _) = matches.next()?;
+    (!id.is_empty() && matches.next().is_none()).then_some(id)
+}
+
 /// The VAD detector. A recording borrows it for its sink and `stop` hands it
 /// back; a recording whose sink is lost loses it, and the next one reloads it.
 enum VadSlot {
@@ -290,6 +309,7 @@ enum VadSlot {
     /// opened meanwhile still gets VAD-sized chunks.
     Lent {
         frame_samples: usize,
+        enrollment: bool,
     },
 }
 
@@ -460,6 +480,10 @@ impl RecordingReadiness {
     pub fn generation(&self) -> u64 {
         self.generation
     }
+
+    pub(crate) fn wait_for_input(self, limit: Duration) -> bool {
+        self.receiver.recv_timeout(limit).is_ok()
+    }
 }
 
 #[derive(Clone)]
@@ -481,7 +505,7 @@ pub struct AudioRecordingManager {
     airpods_mode: Arc<AtomicBool>,
     /// Spectrum levels for the overlay.
     on_levels: LevelCallback,
-    preview: Arc<Mutex<Option<crate::apple_speech::PreviewWorker>>>,
+    preview: Arc<Mutex<Option<PreviewWorker>>>,
     device_change_pending: Arc<AtomicBool>,
     is_open: Arc<Mutex<bool>>,
     is_recording: Arc<Mutex<bool>>,
@@ -550,7 +574,7 @@ impl AudioRecordingManager {
 
         // Always-on?  Open immediately.
         if matches!(mode, MicrophoneMode::AlwaysOn) {
-            manager.start_microphone_stream()?;
+            manager.start_microphone_stream(None)?;
         }
 
         Ok(manager)
@@ -708,14 +732,13 @@ impl AudioRecordingManager {
         self.preload_vad()?;
         match &*self.vad.lock().unwrap() {
             VadSlot::Idle(vad) => Ok(vad.frame_samples()),
-            VadSlot::Lent { frame_samples } => Ok(*frame_samples),
+            VadSlot::Lent { frame_samples, .. } => Ok(*frame_samples),
             VadSlot::Unloaded => unreachable!("preload_vad just loaded it"),
         }
     }
 
-    /// Lends the detector to a recording.
     /// Lends the detector to a new recording. Called only while idle.
-    fn lend_vad(&self) -> Result<CaptureVad, anyhow::Error> {
+    fn lend_vad(&self, enrollment: bool) -> Result<CaptureVad, anyhow::Error> {
         {
             let mut slot = self.vad.lock().unwrap();
             // No recording is active, so a lent detector went with a lost sink.
@@ -730,6 +753,7 @@ impl AudioRecordingManager {
             VadSlot::Idle(vad) => {
                 *slot = VadSlot::Lent {
                     frame_samples: vad.frame_samples(),
+                    enrollment,
                 };
                 Ok(vad)
             }
@@ -741,7 +765,15 @@ impl AudioRecordingManager {
     }
 
     fn return_vad(&self, vad: CaptureVad) {
-        *self.vad.lock().unwrap() = VadSlot::Idle(vad);
+        let mut slot = self.vad.lock().unwrap();
+        // A detector retains short buffers of PCM. Drop the whole detector
+        // for enrollment, including on cancellation and device failure.
+        *slot = match *slot {
+            VadSlot::Lent {
+                enrollment: true, ..
+            } => VadSlot::Unloaded,
+            _ => VadSlot::Idle(vad),
+        };
     }
 
     /* ---------- microphone life-cycle -------------------------------------- */
@@ -786,7 +818,7 @@ impl AudioRecordingManager {
         }
     }
 
-    pub fn start_microphone_stream(&self) -> Result<(), anyhow::Error> {
+    fn start_microphone_stream(&self, required_input: Option<&str>) -> Result<(), anyhow::Error> {
         let mut open_flag = self.is_open.lock().unwrap();
         if *open_flag {
             // `is_open` only records that we opened a stream, not that it is
@@ -849,7 +881,14 @@ impl AudioRecordingManager {
         // input devices at all fails inside open() with `DeviceUnavailable`.
         let settings = get_settings(&self.app_handle);
         let resolve_started = Instant::now();
-        let mut resolution = self.resolve_microphone_device(&settings);
+        let mut resolution = match required_input {
+            Some(id) => MicrophoneResolution {
+                device: Some(id.to_owned()),
+                from_cache: false,
+                unavailable_selected_microphone: None,
+            },
+            None => self.resolve_microphone_device(&settings),
+        };
         let resolve_elapsed = resolve_started.elapsed();
 
         // Ensure VAD is loaded if it wasn't for whatever reason; its frame
@@ -1008,7 +1047,7 @@ impl AudioRecordingManager {
         self.recording_active.store(
             matches!(
                 *guard,
-                RecordingState::Recording { .. } | RecordingState::Stopping
+                RecordingState::Recording(_) | RecordingState::Stopping
             ),
             Ordering::SeqCst,
         );
@@ -1016,8 +1055,31 @@ impl AudioRecordingManager {
 
     pub fn try_start_recording(
         &self,
-        binding_id: &str,
+        binding: String,
         vad_policy: VadPolicy,
+    ) -> Result<RecordingReadiness, anyhow::Error> {
+        self.start_recording(RecordingSource::Dictation(binding), vad_policy, None)
+    }
+
+    pub(crate) fn start_enrollment(
+        &self,
+        selected: Option<&str>,
+    ) -> Result<RecordingReadiness, anyhow::Error> {
+        let devices = handy_recorder::list_input_devices()?;
+        let inputs = devices
+            .iter()
+            .filter(|d| !d.is_monitor)
+            .map(|d| (d.id.as_str(), d.name.as_str(), d.is_default));
+        let id = enrollment_device(selected, inputs)
+            .ok_or_else(|| anyhow::anyhow!("Enrollment input unavailable or ambiguous"))?;
+        self.start_recording(RecordingSource::Enrollment, VadPolicy::Offline, Some(id))
+    }
+
+    fn start_recording(
+        &self,
+        source: RecordingSource,
+        vad_policy: VadPolicy,
+        required_input: Option<&str>,
     ) -> Result<RecordingReadiness, anyhow::Error> {
         let mut state = self.state.lock().unwrap();
         if !matches!(*state, RecordingState::Idle) {
@@ -1040,17 +1102,17 @@ impl AudioRecordingManager {
             // is normally already open and this is a cheap aliveness check —
             // but if the recorder failed (device disconnect), it rebuilds the
             // stream instead of leaving every subsequent start wedged.
-            if let Err(e) = self.start_microphone_stream() {
+            if let Err(e) = self.start_microphone_stream(required_input) {
                 error!("Failed to open microphone stream: {e}");
                 return Err(e);
             }
 
-            let vad = self.lend_vad()?;
+            let enrolling = source == RecordingSource::Enrollment;
+            let vad = self.lend_vad(enrolling)?;
             let (ready_tx, receiver) = mpsc::channel();
-            let on_audio = if get_settings(&self.app_handle).live_preview_enabled {
-                if let Some((preview, feed)) =
-                    crate::apple_speech::PreviewWorker::start(self.app_handle.clone())
-                {
+            let settings = get_settings(&self.app_handle);
+            let on_audio = if !enrolling && settings.live_preview_enabled {
+                if let Some((preview, feed)) = PreviewWorker::start(self.app_handle.clone()) {
                     *self.preview.lock().unwrap() = Some(preview);
                     feed
                 } else {
@@ -1065,10 +1127,23 @@ impl AudioRecordingManager {
                 self.stop_preview();
                 return Err(anyhow::anyhow!("Recorder not available"));
             };
+            // Always-on and lazily closed streams may predate the selection.
+            if required_input.is_some_and(|id| microphone.recorder.info().device.id != id) {
+                self.return_vad(vad);
+                drop(recorder);
+                if matches!(*self.mode.lock().unwrap(), MicrophoneMode::OnDemand) {
+                    self.stop_microphone_stream();
+                }
+                return Err(anyhow::anyhow!("Enrollment input changed"));
+            }
             let sink = CaptureSink::new(
                 vad,
                 vad_policy,
-                Arc::clone(&self.on_levels),
+                if enrolling {
+                    Arc::new(|_| {})
+                } else {
+                    Arc::clone(&self.on_levels)
+                },
                 on_audio,
                 ready_tx,
                 Arc::clone(&microphone.input_gain),
@@ -1078,13 +1153,8 @@ impl AudioRecordingManager {
                 Ok(()) => {
                     let generation = self.capture_generation.fetch_add(1, Ordering::AcqRel) + 1;
                     *self.is_recording.lock().unwrap() = true;
-                    self.set_state(
-                        &mut state,
-                        RecordingState::Recording {
-                            binding_id: binding_id.to_string(),
-                        },
-                    );
-                    debug!("Recording requested for binding {binding_id}");
+                    debug!("Recording requested for {source:?}");
+                    self.set_state(&mut state, RecordingState::Recording(source));
                     return Ok(RecordingReadiness {
                         receiver,
                         generation,
@@ -1139,7 +1209,7 @@ impl AudioRecordingManager {
         if was_open {
             self.close_generation.fetch_add(1, Ordering::SeqCst);
             self.stop_microphone_stream();
-            self.start_microphone_stream()?;
+            self.start_microphone_stream(None)?;
         }
         Ok(())
     }
@@ -1173,22 +1243,32 @@ impl AudioRecordingManager {
         }
     }
 
-    pub fn stop_recording(&self, binding_id: &str, cancel_generation: u64) -> Option<Vec<f32>> {
-        self.invalidate_recording_readiness();
+    pub(crate) fn is_recording_for(&self, binding: &str) -> bool {
+        matches!(&*self.state.lock().unwrap(), RecordingState::Recording(RecordingSource::Dictation(id)) if id == binding)
+    }
+
+    pub fn stop_recording(
+        &self,
+        source: RecordingSource,
+        cancel_generation: u64,
+    ) -> Option<Vec<f32>> {
         let mut state = self.state.lock().unwrap();
 
         match *state {
-            RecordingState::Recording {
-                binding_id: ref active,
-            } if active == binding_id => {
+            RecordingState::Recording(ref active) if *active == source => {
+                self.invalidate_recording_readiness();
                 self.set_state(&mut state, RecordingState::Stopping);
                 drop(state);
 
                 // Optionally keep recording for a bit longer to capture trailing audio.
                 // This is only the explicit user setting; streaming VAD must not add
                 // hidden post-release capture time.
-                let settings = get_settings(&self.app_handle);
-                let buffer_ms = settings.extra_recording_buffer_ms;
+                let enrolling = source == RecordingSource::Enrollment;
+                let buffer_ms = if enrolling {
+                    0
+                } else {
+                    get_settings(&self.app_handle).extra_recording_buffer_ms
+                };
                 if buffer_ms > 0 {
                     debug!(
                         "Extra recording buffer: sleeping {}ms before stopping",
@@ -1236,7 +1316,7 @@ impl AudioRecordingManager {
                 // Pad if very short
                 let s_len = samples.len();
                 // debug!("Got {} samples", s_len);
-                if s_len < WHISPER_SAMPLE_RATE && s_len > 0 {
+                if !enrolling && s_len < WHISPER_SAMPLE_RATE && s_len > 0 {
                     let mut padded = samples;
                     padded.resize(WHISPER_SAMPLE_RATE * 5 / 4, 0.0);
                     Some(padded)
@@ -1263,7 +1343,7 @@ impl AudioRecordingManager {
         let mut state = self.state.lock().unwrap();
 
         match *state {
-            RecordingState::Recording { .. } => {
+            RecordingState::Recording(_) => {
                 self.set_state(&mut state, RecordingState::Idle);
                 drop(state);
 
@@ -1294,6 +1374,23 @@ impl AudioRecordingManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn enrollment_accepts_only_an_unambiguous_selected_input() {
+        let devices = [("a", "Built-in", true), ("b", "USB", false)];
+        assert_eq!(enrollment_device(None, devices.into_iter()), Some("a"));
+        assert_eq!(
+            enrollment_device(Some("USB"), devices.into_iter()),
+            Some("b")
+        );
+        assert_eq!(
+            enrollment_device(Some("Missing"), devices.into_iter()),
+            None
+        );
+        let duplicate = [("a", "USB", true), ("b", "USB", false)];
+        assert_eq!(enrollment_device(Some("USB"), duplicate.into_iter()), None);
+        assert_eq!(enrollment_device(None, std::iter::empty()), None);
+    }
 
     /// A recorder error, without touching a device: the request is rejected
     /// before one is opened.
